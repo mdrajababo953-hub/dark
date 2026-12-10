@@ -7,16 +7,16 @@
 const crypto = require('node:crypto');
 
 const MIN_VERSION_CODE = 5;
-const GATEWAY_REV = 3;
+const GATEWAY_REV = 4;
 const MAX_CLOCK_SKEW_MS = 90_000;
 const DEFAULT_PROJECT_ID = "gen-lang-client-0896667825";
 const DEFAULT_DB_ID = "ai-studio-android-ariyangl-c47083f6-b24f-4fab-b2b9-ca856be6e0f0";
-const EMBEDDED_MASK_HEX = "51a3bc87eb11ea00ca349c4bf1e107ec";
+const EMBEDDED_MASK_HEX = "bc2d22da7bb1bf5d6dd10f624c260635";
 const EMBEDDED_SECRETS = {
-  hmac: "66978ee5de26dc63fd0ca42ac5d934dc3495dfb48d728b62ae02a47dc7d8378d65c18ae4d223dd36a902ab7fc883638a649089e5d821d335fb02fd73c5d461df",
-  req: "34d7dffd8f748237bf0dc479c9874f9b3390d4bf9144b056",
-  admin: "04e4ece5b15ca637ba00f73aa7987ea221ef8ee4b943987abc6c",
-  master: "62c1dde3da248b35a957af7f92d33f8d61c2d9bf8a288833ac07ac7fc98262db30c28db5d2218b31ae02fd2a95d0318934918abf8977dc63af01a57e938434db",
+  hmac: "8b1910b84e86893e5ae93703781e3505d91b41e91dd2de3f09e737547a1f3654884f14b94283886b0ee7385675446253891e17b8488186685ce76e5a78136006",
+  req: "d95941a01fd4d76a18e8575074404e42de1e4ae201e4e50b",
+  admin: "e96a72b821fcf36a1de564131a5f7f7bcc6110b929e3cd271b89",
+  master: "8f4f43be4a84de680eb23c562f143e548c4c47e21a88dd6e0be23f5674456302dd4c13e84281de6c09e76e0328173050d91f14e219d7893e08e436572e433502",
   certs: "",
 };
 
@@ -71,6 +71,7 @@ let cachedSaToken = { token: '', expiresAt: 0 };
 let remoteConfigCache = { loadedAt: 0, doc: null };
 let remotePostCache = { loadedAt: 0, doc: null };
 let remoteConfigOverride = null;
+let remotePostOverride = null;
 
 function getCallerRateKey(req) {
   const fwd = String((req.headers && (req.headers['x-forwarded-for'] || req.headers['x-real-ip'])) || '').split(',')[0].trim();
@@ -437,6 +438,10 @@ async function resolveAppSyncBundle(hmacSecret, nonce, serverTs) {
     notifTitle: pickStr('notifTitle', ''),
     notifMessage: pickStr('notifMessage', ''),
     notifAccent: pickStr('notifAccent', 'CYAN'),
+    groupJoinEnabled: pickBool('groupJoinEnabled', false),
+    groupJoinTitle: pickStr('groupJoinTitle', 'Join Official Group'),
+    groupJoinMessage: pickStr('groupJoinMessage', ''),
+    groupJoinUrl: pickStr('groupJoinUrl', ''),
     forceUpdateUrl: pickStr('forceUpdateUrl', ''),
     supportUrl: pickStr('supportUrl', ''),
     channelUrl: pickStr('channelUrl', ''),
@@ -469,7 +474,10 @@ async function resolveAppSyncBundle(hmacSecret, nonce, serverTs) {
     pinnedCertHashes: pickStr('pinnedCertHashes', ''),
     minAppVersionCode: Math.max(Number(d.minAppVersionCode || 5) || 5, 5),
   };
-  const p = remotePostCache.doc || {};
+  const pov = (remotePostOverride && (now - Number(remotePostOverride.updatedAtMs || 0)) < 1800000)
+    ? remotePostOverride
+    : null;
+  const p = pov || remotePostCache.doc || {};
   const postObj = {
     enabled: Boolean(p.enabled),
     title: String(p.title || 'vip key free'),
@@ -560,16 +568,26 @@ function renderBuiltInAdminHtml(cfg) {
     '<input id="blkId" placeholder="Target Device Shield ID (64-hex)"/><input id="blkReason" placeholder="Block reason (optional)"/>' +
     '<div class="grid2"><button id="btnBlockDev" class="danger">Block Device</button><button id="btnUnblockDev" class="sec">Unblock Device</button></div>' +
     '<pre id="outDevices" class="hide"></pre></div>' +
-    '<div id="tConfig" class="card tabPane hide"><h2>Remote Config & Vault Passwords</h2>' +
+    '<div id="tConfig" class="card tabPane hide"><h2>Messages, Group Join, Config & Vault</h2>' +
     '<div class="grid2"><select id="cMaint"><option value="false">Maintenance: OFF</option><option value="true">Maintenance: ON</option></select>' +
     '<select id="cVipOnly"><option value="false">VIP-Only Launch: OFF</option><option value="true">VIP-Only Launch: ON</option></select></div>' +
     '<input id="cAnn" placeholder="Global Announcement Banner"/>' +
     '<input id="cUpd" placeholder="Force Update URL (https://...)"/>' +
-    '<div class="grid2"><select id="cNotifEn"><option value="false">Notification: OFF</option><option value="true">Notification: ON</option></select>' +
+    '<div class="grid2"><select id="cNotifEn"><option value="false">Pop-Up Message: OFF</option><option value="true">Pop-Up Message: ON</option></select>' +
     '<select id="cNotifAcc"><option value="CYAN">Accent: CYAN</option><option value="GOLD">Accent: GOLD</option><option value="EMERALD">Accent: EMERALD</option><option value="CRIMSON">Accent: CRIMSON</option></select></div>' +
-    '<input id="cNotifTitle" placeholder="Broadcast Notification Title"/>' +
-    '<input id="cNotifMsg" placeholder="Broadcast Notification Message (shown once per device)"/>' +
-    '<button id="btnSaveCfg" class="sec">Save Remote Config & Notification</button>' +
+    '<input id="cNotifTitle" placeholder="Broadcast Message Title"/>' +
+    '<input id="cNotifMsg" placeholder="Broadcast Message Body"/>' +
+    '<div class="grid2"><select id="cGrpEn"><option value="false">Group Join Banner: OFF</option><option value="true">Group Join Banner: ON</option></select>' +
+    '<input id="cGrpTitle" placeholder="Group Title (e.g. Join Official Group)"/></div>' +
+    '<input id="cGrpMsg" placeholder="Group Join Invite Message"/>' +
+    '<input id="cGrpUrl" placeholder="Group Join Link (https://t.me/... or WhatsApp URL)"/>' +
+    '<button id="btnSaveCfg" class="sec">Save Messages, Group & Remote Config</button>' +
+    '<hr style="border-color:rgba(148,163,184,.16);margin:14px 0"/>' +
+    '<div class="grid2"><select id="pEn"><option value="false">Free Key Post: OFF</option><option value="true">Free Key Post: ON</option></select>' +
+    '<input id="pTitle" placeholder="Free Post Title (e.g. vip key free)"/></div>' +
+    '<input id="pContent" placeholder="Free Post Message / Keys"/>' +
+    '<input id="pUrl" placeholder="Free Post Action URL (optional)"/>' +
+    '<button id="btnSavePost" class="sec">Publish Free Post to All Users</button>' +
     '<hr style="border-color:rgba(148,163,184,.16);margin:14px 0"/>' +
     '<div class="grid2"><input id="vFree" type="password" placeholder="New File 1 (Free) Password"/><input id="vVip" type="password" placeholder="New File 2 (VIP) Password"/></div>' +
     '<button id="btnSaveVault">Seal & Sync Vault Passwords</button><pre id="outCfg" class="hide"></pre></div>' +
@@ -584,9 +602,12 @@ function renderBuiltInAdminHtml(cfg) {
     'const j=await r.json();if(!r.ok||!j.ok)throw new Error(j.error||("HTTP "+r.status));return j;}' +
     'async function refreshStatus(){show($("outStatus"),"Checking...");try{const j=await callOp("panel-status",{deviceId:$("dev").value.trim(),vipKeyId:$("vip").value.trim()});' +
     'if(j.globalConfig){$("cMaint").value=String(Boolean(j.globalConfig.maintenanceMode));$("cVipOnly").value=String(Boolean(j.globalConfig.vipOnlyLaunch));' +
-    'if(j.globalConfig.announcement)$("cAnn").value=j.globalConfig.announcement;if(j.globalConfig.forceUpdateUrl)$("cUpd").value=j.globalConfig.forceUpdateUrl;' +
+    'if(j.globalConfig.announcement!==undefined)$("cAnn").value=j.globalConfig.announcement;if(j.globalConfig.forceUpdateUrl!==undefined)$("cUpd").value=j.globalConfig.forceUpdateUrl;' +
     '$("cNotifEn").value=String(Boolean(j.globalConfig.notifEnabled));if(j.globalConfig.notifAccent)$("cNotifAcc").value=j.globalConfig.notifAccent;' +
-    'if(j.globalConfig.notifTitle)$("cNotifTitle").value=j.globalConfig.notifTitle;if(j.globalConfig.notifMessage)$("cNotifMsg").value=j.globalConfig.notifMessage;}' +
+    'if(j.globalConfig.notifTitle!==undefined)$("cNotifTitle").value=j.globalConfig.notifTitle;if(j.globalConfig.notifMessage!==undefined)$("cNotifMsg").value=j.globalConfig.notifMessage;' +
+    '$("cGrpEn").value=String(Boolean(j.globalConfig.groupJoinEnabled));if(j.globalConfig.groupJoinTitle!==undefined)$("cGrpTitle").value=j.globalConfig.groupJoinTitle;' +
+    'if(j.globalConfig.groupJoinMessage!==undefined)$("cGrpMsg").value=j.globalConfig.groupJoinMessage;if(j.globalConfig.groupJoinUrl!==undefined)$("cGrpUrl").value=j.globalConfig.groupJoinUrl;}' +
+    'if(j.freePost){$("pEn").value=String(Boolean(j.freePost.enabled));$("pTitle").value=j.freePost.title||"";$("pContent").value=j.freePost.content||"";$("pUrl").value=j.freePost.linkUrl||"";}' +
     'show($("outStatus"),j);$("loginCard").classList.add("hide");$("panelArea").classList.remove("hide");}catch(e){show($("loginErr"),"Login Failed: "+e.message);$("panelArea").classList.add("hide");$("loginCard").classList.remove("hide");}}' +
     '$("loginBtn").onclick=async function(){const v=$("sec").value.trim();if(!v)return show($("loginErr"),"Passport required");sessionStorage.setItem(SK,v);await refreshStatus();};' +
     '$("logoutBtn").onclick=function(){sessionStorage.removeItem(SK);location.reload();};' +
@@ -598,7 +619,8 @@ function renderBuiltInAdminHtml(cfg) {
     '$("btnCreateKey").onclick=()=>runAct("create-vip-key",{keyId:$("kId").value.trim(),durationDays:Number($("kDays").value||7),maxUsers:Number($("kMax").value||1),note:$("kNote").value.trim()},"outKeys");' +
     '$("btnBlockDev").onclick=()=>runAct("block-device",{deviceId:$("blkId").value.trim(),blocked:true,reason:$("blkReason").value.trim()},"outDevices");' +
     '$("btnUnblockDev").onclick=()=>runAct("block-device",{deviceId:$("blkId").value.trim(),blocked:false,reason:""},"outDevices");' +
-    '$("btnSaveCfg").onclick=()=>runAct("update-config",{maintenanceMode:$("cMaint").value==="true",vipOnlyLaunch:$("cVipOnly").value==="true",announcement:$("cAnn").value.trim(),forceUpdateUrl:$("cUpd").value.trim(),notifEnabled:$("cNotifEn").value==="true",notifAccent:$("cNotifAcc").value,notifTitle:$("cNotifTitle").value.trim(),notifMessage:$("cNotifMsg").value.trim()},"outCfg");' +
+    '$("btnSaveCfg").onclick=()=>runAct("update-config",{maintenanceMode:$("cMaint").value==="true",vipOnlyLaunch:$("cVipOnly").value==="true",announcement:$("cAnn").value.trim(),forceUpdateUrl:$("cUpd").value.trim(),notifEnabled:$("cNotifEn").value==="true",notifAccent:$("cNotifAcc").value,notifTitle:$("cNotifTitle").value.trim(),notifMessage:$("cNotifMsg").value.trim(),groupJoinEnabled:$("cGrpEn").value==="true",groupJoinTitle:$("cGrpTitle").value.trim(),groupJoinMessage:$("cGrpMsg").value.trim(),groupJoinUrl:$("cGrpUrl").value.trim()},"outCfg");' +
+    '$("btnSavePost").onclick=()=>runAct("publish-post",{enabled:$("pEn").value==="true",title:$("pTitle").value.trim(),content:$("pContent").value.trim(),linkUrl:$("pUrl").value.trim()},"outCfg");' +
     '$("btnSaveVault").onclick=()=>runAct("seal-passwords",{freePass:$("vFree").value.trim(),vipPass:$("vVip").value.trim()},"outCfg");' +
     'if(sessionStorage.getItem(SK)){refreshStatus();}' +
     '})();</script></body></html>';
@@ -831,6 +853,16 @@ module.exports = async function handler(req, res) {
         notifTitle: String((remoteConfigOverride && remoteConfigOverride.notifTitle !== undefined ? remoteConfigOverride.notifTitle : (globalDoc && globalDoc.notifTitle)) || ''),
         notifMessage: String((remoteConfigOverride && remoteConfigOverride.notifMessage !== undefined ? remoteConfigOverride.notifMessage : (globalDoc && globalDoc.notifMessage)) || ''),
         notifAccent: String((remoteConfigOverride && remoteConfigOverride.notifAccent) || (globalDoc && globalDoc.notifAccent) || 'CYAN'),
+        groupJoinEnabled: Boolean(remoteConfigOverride && remoteConfigOverride.groupJoinEnabled !== undefined ? remoteConfigOverride.groupJoinEnabled : (globalDoc && globalDoc.groupJoinEnabled)),
+        groupJoinTitle: String((remoteConfigOverride && remoteConfigOverride.groupJoinTitle !== undefined ? remoteConfigOverride.groupJoinTitle : (globalDoc && globalDoc.groupJoinTitle)) || 'Join Official Group'),
+        groupJoinMessage: String((remoteConfigOverride && remoteConfigOverride.groupJoinMessage !== undefined ? remoteConfigOverride.groupJoinMessage : (globalDoc && globalDoc.groupJoinMessage)) || ''),
+        groupJoinUrl: String((remoteConfigOverride && remoteConfigOverride.groupJoinUrl !== undefined ? remoteConfigOverride.groupJoinUrl : (globalDoc && globalDoc.groupJoinUrl)) || ''),
+      } : null,
+      freePost: (remotePostOverride || remotePostCache.doc) ? {
+        enabled: Boolean(remotePostOverride && remotePostOverride.enabled !== undefined ? remotePostOverride.enabled : (remotePostCache.doc && remotePostCache.doc.enabled)),
+        title: String((remotePostOverride && remotePostOverride.title) || (remotePostCache.doc && remotePostCache.doc.title) || 'vip key free'),
+        content: String((remotePostOverride && remotePostOverride.content !== undefined ? remotePostOverride.content : (remotePostCache.doc && remotePostCache.doc.content)) || ''),
+        linkUrl: String((remotePostOverride && remotePostOverride.linkUrl !== undefined ? remotePostOverride.linkUrl : (remotePostCache.doc && remotePostCache.doc.linkUrl)) || ''),
       } : null,
       vercelVault: {
         sealedPresent: Boolean(vaultDoc && vaultDoc.sealedVaultBlob),
@@ -911,17 +943,21 @@ module.exports = async function handler(req, res) {
       }
       if (action === 'update-config') {
         const cleanNotif = sanitizeNotifRecord(data) || { enabled: false, title: '', message: '', accent: 'CYAN' };
-        const nextCfg = {
+        const nextCfg = Object.assign({}, remoteConfigOverride || {}, {
           maintenanceMode: Boolean(data.maintenanceMode),
           vipOnlyLaunch: Boolean(data.vipOnlyLaunch),
-          announcement: String(data.announcement || '').slice(0, 280),
-          forceUpdateUrl: String(data.forceUpdateUrl || '').slice(0, 480),
+          announcement: String(data.announcement || '').slice(0, 300),
+          forceUpdateUrl: String(data.forceUpdateUrl || '').slice(0, 500),
           notifEnabled: cleanNotif.enabled,
           notifTitle: cleanNotif.title,
           notifMessage: cleanNotif.message,
           notifAccent: cleanNotif.accent,
+          groupJoinEnabled: Boolean(data.groupJoinEnabled),
+          groupJoinTitle: String(data.groupJoinTitle || 'Join Official Group').trim().slice(0, 60),
+          groupJoinMessage: String(data.groupJoinMessage || '').trim().slice(0, 240),
+          groupJoinUrl: String(data.groupJoinUrl || '').trim().slice(0, 500),
           updatedAtMs: Date.now(),
-        };
+        });
         remoteConfigOverride = nextCfg;
         remoteConfigCache = { loadedAt: 0, doc: null };
         const syncedToFirestore = await patchFirestoreDoc(['v5_app_config', 'global'], {
@@ -933,8 +969,31 @@ module.exports = async function handler(req, res) {
           notifTitle: nextCfg.notifTitle,
           notifMessage: nextCfg.notifMessage,
           notifAccent: nextCfg.notifAccent,
+          groupJoinEnabled: nextCfg.groupJoinEnabled,
+          groupJoinTitle: nextCfg.groupJoinTitle,
+          groupJoinMessage: nextCfg.groupJoinMessage,
+          groupJoinUrl: nextCfg.groupJoinUrl,
           updatedAt: new Date(),
-        }, ['maintenanceMode', 'vipOnlyLaunch', 'announcement', 'forceUpdateUrl', 'notifEnabled', 'notifTitle', 'notifMessage', 'notifAccent', 'updatedAt']).then(() => true).catch(() => false);
+        }, ['maintenanceMode', 'vipOnlyLaunch', 'announcement', 'forceUpdateUrl', 'notifEnabled', 'notifTitle', 'notifMessage', 'notifAccent', 'groupJoinEnabled', 'groupJoinTitle', 'groupJoinMessage', 'groupJoinUrl', 'updatedAt']).then(() => true).catch(() => false);
+        return res.status(200).json({ ok: true, action, saved: true, syncedToFirestore });
+      }
+      if (action === 'publish-post') {
+        const nextPost = {
+          enabled: Boolean(data.enabled),
+          title: String(data.title || 'vip key free').trim().slice(0, 100),
+          content: String(data.content || '').trim().slice(0, 1000),
+          linkUrl: String(data.linkUrl || '').trim().slice(0, 500),
+          updatedAtMs: Date.now(),
+        };
+        remotePostOverride = nextPost;
+        remotePostCache = { loadedAt: 0, doc: null };
+        const syncedToFirestore = await patchFirestoreDoc(['v5_app_posts', 'vip_free'], {
+          enabled: nextPost.enabled,
+          title: nextPost.title,
+          content: nextPost.content,
+          linkUrl: nextPost.linkUrl,
+          updatedAt: new Date(),
+        }, ['enabled', 'title', 'content', 'linkUrl', 'updatedAt']).then(() => true).catch(() => false);
         return res.status(200).json({ ok: true, action, saved: true, syncedToFirestore });
       }
       if (action === 'seal-passwords') {
@@ -1012,15 +1071,39 @@ module.exports = async function handler(req, res) {
     if (!safeEqual(adminDigest, sha256Hex('ARIYAN_V5_ADMIN|' + adminSecret))) {
       return res.status(403).json({ ok: false, error: 'Admin secret mismatch' });
     }
-    const cleanNotif = sanitizeNotifRecord(body) || { enabled: false, title: '', message: '', accent: 'CYAN' };
-    remoteConfigOverride = Object.assign({}, remoteConfigOverride || {}, {
+    const incomingCfg = (body.config && typeof body.config === 'object') ? body.config : {};
+    const cleanNotif = sanitizeNotifRecord(Object.assign({}, incomingCfg, body)) || { enabled: false, title: '', message: '', accent: 'CYAN' };
+    const nextOverride = Object.assign({}, remoteConfigOverride || {}, incomingCfg, {
       notifEnabled: cleanNotif.enabled,
       notifTitle: cleanNotif.title,
       notifMessage: cleanNotif.message,
       notifAccent: cleanNotif.accent,
       updatedAtMs: Date.now(),
     });
+    remoteConfigOverride = nextOverride;
     remoteConfigCache = { loadedAt: 0, doc: null };
+    if (Object.keys(incomingCfg).length > 0) {
+      const fsFields = Object.assign({}, incomingCfg, { updatedAt: new Date() });
+      await patchFirestoreDoc(['v5_app_config', 'global'], fsFields, Object.keys(fsFields)).catch(() => false);
+    }
+    if (body.post && typeof body.post === 'object') {
+      const nextPost = {
+        enabled: Boolean(body.post.enabled),
+        title: String(body.post.title || 'vip key free').trim().slice(0, 100),
+        content: String(body.post.content || '').trim().slice(0, 1000),
+        linkUrl: String(body.post.linkUrl || '').trim().slice(0, 500),
+        updatedAtMs: Date.now(),
+      };
+      remotePostOverride = nextPost;
+      remotePostCache = { loadedAt: 0, doc: null };
+      await patchFirestoreDoc(['v5_app_posts', 'vip_free'], {
+        enabled: nextPost.enabled,
+        title: nextPost.title,
+        content: nextPost.content,
+        linkUrl: nextPost.linkUrl,
+        updatedAt: new Date(),
+      }, ['enabled', 'title', 'content', 'linkUrl', 'updatedAt']).catch(() => false);
+    }
     return res.status(200).json({ ok: true, gatewayRev: GATEWAY_REV, nonce, serverTs: Date.now() });
   }
 
